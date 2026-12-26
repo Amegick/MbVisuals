@@ -29,10 +29,20 @@ jobs:
         run: |
           cat > app.js <<'EOF'
           const { app, BrowserWindow, Menu, session, desktopCapturer } = require('electron')
-          const { spawn } = require('child_process')
+          const { spawn, execFile } = require('child_process')
           const path = require('path')
           const URL = 'http://localhost:8000'
-          let server, win
+          let server, win, reader
+          const PS = [
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8",
+            "Add-Type -AssemblyName System.Runtime.WindowsRuntime",
+            "$as=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -like 'IAsyncOperation*'})[0]",
+            "function w($o,$t){$k=$as.MakeGenericMethod($t).Invoke($null,@($o));$k.Wait()|Out-Null;$k.Result}",
+            "$M=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]",
+            "$P=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime]",
+            "$m=w ($M::RequestAsync()) $M",
+            "while($true){$l='';$s=$m.GetCurrentSession();if($s){$p=w ($s.TryGetMediaPropertiesAsync()) $P;$l=[string]$s.GetPlaybackInfo().PlaybackStatus+[char]9+$p.Artist+[char]9+$p.Title};[Console]::WriteLine($l);Start-Sleep 2}"
+          ].join('\n')
           app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
           if (!app.requestSingleInstanceLock()) app.quit()
           else app.whenReady().then(() => {
@@ -51,9 +61,25 @@ jobs:
             win.webContents.on('did-fail-load', () => setTimeout(() => win.loadURL(URL), 300))
             win.loadURL(URL)
             win.on('closed', () => app.quit())
+            const send = line => {
+              const [state, a, t] = line.trim().split('\t')
+              const track = state === 'Playing' && t ? { a, t } : null
+              if (!win.isDestroyed()) win.webContents.executeJavaScript('window.MB_TRACK=' + JSON.stringify(track)).catch(() => {})
+            }
+            if (process.platform === 'win32') {
+              reader = spawn('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(PS, 'utf16le').toString('base64')], { windowsHide: true })
+              reader.stdout.setEncoding('utf8')
+              reader.stdout.on('data', d => send(d.trim().split('\n').pop()))
+              reader.on('error', () => {})
+            } else {
+              setInterval(() => execFile('playerctl', ['-a', 'metadata', '--format', '{{status}}\t{{artist}}\t{{title}}'], (e, out) => send((out || '').split('\n').find(l => l.startsWith('Playing')) || '')), 2000)
+            }
+            win.webContents.on('did-create-window', (child, d) => {
+              if (d.frameName === 'vj-out-fs') setTimeout(() => !child.isDestroyed() && child.setFullScreen(true), 500)
+            })
           })
           app.on('second-instance', () => win && win.focus())
-          app.on('will-quit', () => server && server.kill())
+          app.on('will-quit', () => { server && server.kill(); reader && reader.kill() })
           EOF
           cat > package.json <<'EOF'
           {
