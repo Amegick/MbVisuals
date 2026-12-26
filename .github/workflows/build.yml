@@ -98,9 +98,11 @@ jobs:
             "description": "MB Visuals",
             "author": "MB Visuals",
             "main": "app.js",
-            "devDependencies": { "electron": "38.2.0", "electron-builder": "26.0.12" },
+            "devDependencies": { "electron": "45.7.0", "electron-builder": "26.0.12" },
             "build": {
               "appId": "it.mbvisuals.app",
+              "electronLanguages": ["it", "en", "en-US"],
+              "compression": "maximum",
               "files": ["app.js", "package.json"],
               "extraResources": [{ "from": "bin", "to": "bin" }],
               "artifactName": "MB-Visuals.${ext}",
@@ -160,6 +162,7 @@ jobs:
           path: MB-Visuals.apk
   release:
     needs: [build, android]
+    concurrency: release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -168,4 +171,8 @@ jobs:
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ github.run_number }}" out/* --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "MB Visuals v${{ github.run_number }}" --notes "App per Windows, Linux, macOS e Android"
+        run: |
+          # versione successiva: 0,9 poi 1,0 1,1 ...
+          last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 500 --json tagName --jq '.[].tagName' | grep -E '^v[0-9]+\.[0-9]$' | tr -d 'v.' | sort -n | tail -1)
+          n=$((10#${last:-8} + 1))
+          gh release create "v$((n / 10)).$((n % 10))" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "MB Visuals V$((n / 10)),$((n % 10))" --notes "App per Windows, Linux, macOS e Android" --latest
