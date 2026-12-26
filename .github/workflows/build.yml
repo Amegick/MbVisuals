@@ -4,22 +4,93 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
           cache: false
-      - name: Scarica le librerie
-        run: go run . -prepare
-      - name: Compila
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepara il motore
         run: |
-          mkdir out
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o out/MB-Visuals.exe .
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o MB-Visuals .
-          tar czf out/MB-Visuals-linux.tar.gz MB-Visuals
-      - name: Pubblica la release
-        env:
+          sed -i 's/^func openBrowser(url string) {/&\n\tif os.Getenv("MB_APP") != "" {\n\t\treturn\n\t}/' main.go
+          go run . -prepare
+          CGO_ENABLED=0 go build -o "bin/mbserver$(go env GOEXE)" .
+      - name: Crea l'app
+        run: |
+          cat > app.js <<'EOF'
+          const { app, BrowserWindow, Menu, session, desktopCapturer } = require('electron')
+          const { spawn } = require('child_process')
+          const path = require('path')
+          const URL = 'http://localhost:8000'
+          let server, win
+          app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
+          if (!app.requestSingleInstanceLock()) app.quit()
+          else app.whenReady().then(() => {
+            const dir = app.isPackaged ? process.resourcesPath : __dirname
+            const exe = process.platform === 'win32' ? 'mbserver.exe' : 'mbserver'
+            server = spawn(path.join(dir, 'bin', exe), [], { env: { ...process.env, MB_APP: '1' }, stdio: 'ignore', windowsHide: true })
+            session.defaultSession.setDisplayMediaRequestHandler((req, done) => {
+              desktopCapturer.getSources({ types: ['screen'] }).then(s => {
+                const r = { video: s[0] }
+                if (process.platform === 'win32' && req.audioRequested) r.audio = 'loopback'
+                done(r)
+              }).catch(() => done({}))
+            })
+            Menu.setApplicationMenu(null)
+            win = new BrowserWindow({ width: 1400, height: 850, title: 'MB Visuals', backgroundColor: '#000000', webPreferences: { backgroundThrottling: false } })
+            win.webContents.on('did-fail-load', () => setTimeout(() => win.loadURL(URL), 300))
+            win.loadURL(URL)
+            win.on('closed', () => app.quit())
+          })
+          app.on('second-instance', () => win && win.focus())
+          app.on('will-quit', () => server && server.kill())
+          EOF
+          cat > package.json <<'EOF'
+          {
+            "name": "mb-visuals",
+            "productName": "MB Visuals",
+            "version": "1.0.0",
+            "description": "MB Visuals",
+            "author": "MB Visuals",
+            "main": "app.js",
+            "devDependencies": { "electron": "38.2.0", "electron-builder": "26.0.12" },
+            "build": {
+              "appId": "it.mbvisuals.app",
+              "files": ["app.js", "package.json"],
+              "extraResources": [{ "from": "bin", "to": "bin" }],
+              "artifactName": "MB-Visuals.${ext}",
+              "win": { "target": "portable" },
+              "linux": { "target": ["AppImage", "tar.gz"], "category": "AudioVideo" }
+            }
+          }
+          EOF
+          npm install
+          npx electron-builder --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.os }}
+          path: |
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.tar.gz
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ github.run_number }}" out/* --target "${{ github.sha }}" --title "MB Visuals v${{ github.run_number }}" --notes "Windows e Linux"
+        run: gh release create "v${{ github.run_number }}" out/* --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "MB Visuals v${{ github.run_number }}" --notes "App per Windows e Linux"
