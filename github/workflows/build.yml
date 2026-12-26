@@ -1,0 +1,23 @@
+name: Crea MB Visuals
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: false
+      - name: Scarica le librerie
+        run: go run . -prepare
+      - name: Compila
+        run: |
+          mkdir out
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o out/MB-Visuals.exe .
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o MB-Visuals .
+          tar czf out/MB-Visuals-linux.tar.gz MB-Visuals
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MB-Visuals
+          path: out/
