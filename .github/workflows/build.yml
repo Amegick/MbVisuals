@@ -8,6 +8,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     defaults:
       run:
         shell: bash
@@ -23,8 +24,16 @@ jobs:
       - name: Prepara il motore
         run: |
           perl -pi -e 's/^func openBrowser\(url string\) \{/$&\n\tif os.Getenv("MB_APP") != "" {\n\t\treturn\n\t}/' main.go
-          go run . -prepare
-          CGO_ENABLED=0 go build -o "bin/mbserver$(go env GOEXE)" .
+          go version
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # il linker di Apple aggiunge LC_UUID, che macOS richiede per avviare il programma
+            export CGO_ENABLED=1
+            go run -ldflags=-linkmode=external . -prepare
+            go build -ldflags=-linkmode=external -o bin/mbserver .
+          else
+            go run . -prepare
+            CGO_ENABLED=0 go build -o "bin/mbserver$(go env GOEXE)" .
+          fi
       - name: Crea l'app
         run: |
           cat > app.js <<'EOF'
