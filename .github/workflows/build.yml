@@ -1,5 +1,7 @@
 name: Crea MB Visuals
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,7 +19,7 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o out/MB-Visuals.exe .
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o MB-Visuals .
           tar czf out/MB-Visuals-linux.tar.gz MB-Visuals
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MB-Visuals
-          path: out/
+      - name: Pubblica la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" out/* --target "${{ github.sha }}" --title "MB Visuals v${{ github.run_number }}" --notes "Windows e Linux"
