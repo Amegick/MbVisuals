@@ -59,11 +59,15 @@ jobs:
             const exe = process.platform === 'win32' ? 'mbserver.exe' : 'mbserver'
             server = spawn(path.join(dir, 'bin', exe), [], { env: { ...process.env, MB_APP: '1' }, stdio: 'ignore', windowsHide: true })
             session.defaultSession.setDisplayMediaRequestHandler((req, done) => {
-              desktopCapturer.getSources({ types: ['screen'] }).then(s => {
-                const r = { video: s[0] }
+              desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } }).then(async s => {
+                const list = s.filter(x => x.name !== 'MB Visuals').map(x => ({ id: x.id, name: x.name, img: x.thumbnail.toDataURL() }))
+                const id = await win.webContents.executeJavaScript('window.MB_PICK?window.MB_PICK(' + JSON.stringify(list) + '):' + JSON.stringify(list[0] && list[0].id))
+                const video = s.find(x => x.id === id)
+                if (!video) return done({})
+                const r = { video }
                 if (process.platform === 'win32' && req.audioRequested) r.audio = 'loopback'
                 done(r)
-              }).catch(() => done({}))
+              }).catch(() => { try { done({}) } catch (e) {} })
             })
             Menu.setApplicationMenu(null)
             win = new BrowserWindow({ width: 1400, height: 850, title: 'MB Visuals', backgroundColor: '#000000', webPreferences: { backgroundThrottling: false } })
