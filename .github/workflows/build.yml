@@ -22,8 +22,11 @@ jobs:
         with:
           node-version: '22'
       - name: Prepara il motore
+        env:
+          SITO: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: |
-          perl -pi -e 's/^func openBrowser\(url string\) \{/$&\n\tif os.Getenv("MB_APP") != "" {\n\t\treturn\n\t}/' main.go
+          perl -pi -e 's|<head>|<head><script>window.MB_SITE="$ENV{SITO}"</script>| if !$n++' index.html
+          perl -pi -e 's/^func openBrowser\(url string\) \{/$&\n\tif os.Getenv("MB_APP") != "" {\n\t\treturn\n\t}\n/' main.go
           go version
           if [ "$RUNNER_OS" = "macOS" ]; then
             # il linker di Apple aggiunge LC_UUID, che macOS richiede per avviare il programma
@@ -52,6 +55,43 @@ jobs:
             "$m=w ($M::RequestAsync()) $M",
             "while($true){$l='';$s=$m.GetCurrentSession();if($s){$p=w ($s.TryGetMediaPropertiesAsync()) $P;$l=[string]$s.GetPlaybackInfo().PlaybackStatus+[char]9+$p.Artist+[char]9+$p.Title};[Console]::WriteLine($l);Start-Sleep 2}"
           ].join('\n')
+          // Serato 4 e successivi: la cronologia sta in master.sqlite. Si legge SEMPRE una copia, l'originale non viene mai aperto.
+          const serato = () => {
+            const fs = require('fs'), os = require('os')
+            const set = (track, status) => win && !win.isDestroyed() && win.webContents.executeJavaScript('window.MB_SERATO=' + JSON.stringify(track) + ';window.MB_SERATO_STATUS=' + JSON.stringify(status)).catch(() => {})
+            try {
+              const dirs = [app.getPath('appData'), process.env.LOCALAPPDATA, path.join(os.homedir(), 'AppData', 'Local')].filter(Boolean)
+              const db = dirs.map(d => path.join(d, 'Serato', 'Library', 'master.sqlite')).find(f => fs.existsSync(f))
+              if (!db) return set(null, 'Database di Serato non trovato')
+              const copy = path.join(os.tmpdir(), 'mbv-serato.sqlite')
+              const stamp = ['', '-wal'].map(x => fs.existsSync(db + x) ? fs.statSync(db + x).mtimeMs : 0).join()
+              if (stamp !== serato.stamp) {
+                for (const x of ['', '-wal', '-shm']) fs.rmSync(copy + x, { force: true })
+                for (const x of ['', '-wal']) if (fs.existsSync(db + x)) fs.copyFileSync(db + x, copy + x)
+                const { DatabaseSync } = require('node:sqlite')
+                const q = new DatabaseSync(copy)
+                try {
+                  const cols = q.prepare('PRAGMA table_info(history_entry)').all().map(c => c.name)
+                  const col = re => cols.find(c => re.test(c))
+                  const start = col(/start/i)
+                  if (!start) { serato.row = null; serato.cols = cols.join(', ') }
+                  else {
+                    const r = q.prepare('SELECT * FROM history_entry ORDER BY "' + start + '" DESC LIMIT 1').get()
+                    const time = v => typeof v === 'string' && isNaN(v) ? Date.parse(v) : Number(v) > 1e12 ? Number(v) : Number(v) * 1000
+                    const get = re => r && col(re) ? r[col(re)] : ''
+                    const name = path.basename(String(get(/path|file/i) || '').replace(/\\/g, '/')).replace(/\.\w+$/, '').split(' - ')
+                    const len = String(get(/length|duration/i) || '').split(':').reduce((a, b) => a * 60 + Number(b), 0)
+                    serato.row = r && { a: String(get(/artist/i) || (name.length > 1 ? name.shift() : '')), t: String(get(/^(title|name)$/i) || name.join(' - ')), s: time(r[start]), end: time(get(/end/i) || 0), d: len || 0 }
+                    serato.cols = cols.join(', ')
+                  }
+                  serato.stamp = stamp
+                } finally { q.close() }
+              }
+              const x = serato.row, now = Date.now()
+              const on = x && x.t && now - x.s < 1200000 && !(x.end > x.s && now - x.end > 30000)
+              set(on ? x : null, on ? 'Serato collegato' : 'In attesa di un brano. Colonne: ' + serato.cols)
+            } catch (e) { set(null, 'Errore Serato: ' + e.message) }
+          }
           app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
           if (!app.requestSingleInstanceLock()) app.quit()
           else app.whenReady().then(() => {
@@ -69,8 +109,21 @@ jobs:
                 done(r)
               }).catch(() => { try { done({}) } catch (e) {} })
             })
-            Menu.setApplicationMenu(null)
-            win = new BrowserWindow({ width: 1400, height: 850, title: 'MB Visuals', backgroundColor: '#000000', webPreferences: { backgroundThrottling: false } })
+            const js = c => () => win && !win.isDestroyed() && win.webContents.executeJavaScript('window.MB_MENU&&window.MB_MENU(' + JSON.stringify(c) + ')', true).catch(() => {})
+            const item = (label, c, accelerator) => ({ label, accelerator, click: js(c) })
+            const sep = { type: 'separator' }
+            Menu.setApplicationMenu(Menu.buildFromTemplate([
+              ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+              { label: 'File', submenu: [item('Nuovo workspace…', 'new', 'CmdOrCtrl+N'), item('Apri workspace…', 'ws', 'CmdOrCtrl+O'), item('Duplica workspace', 'dup'), sep,
+                item('Importa…', 'import'), item('Esporta questo workspace…', 'export', 'CmdOrCtrl+S'), item('Esporta tutti…', 'exportAll'), sep, { role: 'quit', label: 'Esci' }] },
+              { role: 'editMenu', label: 'Modifica' },
+              { label: 'Uscita video', submenu: [item('Impostazioni uscita…', 'Uscita video'), { role: 'togglefullscreen', label: 'Schermo intero' }] },
+              { label: 'Audio', submenu: [item('Usa audio del PC', 'pc'), item('Usa microfono', 'mic'), sep, item('Impostazioni audio…', 'Audio')] },
+              { label: 'Dispositivi', submenu: [item('Collega telefono (QR)…', 'phone'), item('Schermo wireless…', 'wscreen'), item('Webcam da telefono o altro PC…', 'cam')] },
+              { label: 'Controlli', submenu: [item('Apri controlli…', 'Controlli')] },
+              { role: 'windowMenu', label: 'Finestra' }
+            ]))
+            win = new BrowserWindow({ width: 1400, height: 850, minWidth: 1000, minHeight: 650, title: 'MB Visuals', backgroundColor: '#000000', webPreferences: { backgroundThrottling: false } })
             win.webContents.on('did-fail-load', () => setTimeout(() => win.loadURL(URL), 300))
             win.loadURL(URL)
             win.on('closed', () => app.quit())
@@ -87,7 +140,9 @@ jobs:
             } else {
               setInterval(() => execFile('playerctl', ['-a', 'metadata', '--format', '{{status}}\t{{artist}}\t{{title}}'], (e, out) => send((out || '').split('\n').find(l => l.startsWith('Playing')) || '')), 2000)
             }
+            setInterval(serato, 2000)
             win.webContents.on('did-create-window', (child, d) => {
+                child.removeMenu()
               if (d.frameName === 'vj-out-fs') setTimeout(() => !child.isDestroyed() && child.setFullScreen(true), 500)
             })
           })
