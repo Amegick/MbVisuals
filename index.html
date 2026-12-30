@@ -2204,13 +2204,13 @@ const H={};for(const k in DEF){const h=H[k]=document.createElement('div');h.clas
   else{const v=(e.clientX-r.left-8)/(r.width-16),lo=k=='b'?z.a+m:k=='c'?z.b+m:m,hi=k=='a'?z.b-m:k=='b'?z.c-m:1-m;z[k]=Math.min(hi,Math.max(lo,v))}lay()};
  h.onpointerup=h.onpointercancel=()=>{h.classList.remove('on');try{localStorage.setItem('mbLayout',JSON.stringify(z))}catch(e){}};
  h.ondblclick=e=>{e.stopPropagation();z[k]=DEF[k];if(k in {a:1,b:1,c:1})Object.assign(z,{a:DEF.a,b:DEF.b,c:DEF.c});lay();h.onpointerup()}}
-const PROPS=['position','left','top','width','height','margin','box-sizing'];
+const PROPS=['position','left','top','width','height','margin','box-sizing','grid-area'];
 let used=false;
 function lay(){const on=document.body.classList.contains('desk')&&!app.classList.contains('fs')&&innerWidth>=innerHeight;
  if(!on){if(used){P.forEach(s=>PROPS.forEach(p=>q(s)?.style.removeProperty(p)));app.style.removeProperty('position');used=false}Object.values(H).forEach(h=>h.style.display='none');return}
  used=true;app.style.position='relative';
  const W=app.clientWidth-16,T=52,Hh=app.clientHeight-60,g=4,X=v=>8+W*v,Y=T+Hh*z.y;
- const put=(el,l,t,w,h)=>{if(!el)return;[['position','absolute'],['left',l+'px'],['top',t+'px'],['width',w+'px'],['height',h+'px'],['margin','0'],['box-sizing','border-box']].forEach(([p,v])=>el.style.setProperty(p,v,'important'))};
+ const put=(el,l,t,w,h)=>{if(!el)return;[['position','absolute'],['left',l+'px'],['top',t+'px'],['width',w+'px'],['height',h+'px'],['margin','0'],['box-sizing','border-box'],['grid-area','auto']].forEach(([p,v])=>el.style.setProperty(p,v,'important'))};
  const top=Y-g-T,bt=Y+g,bh=T+Hh-bt;
  put(q(P[0]),X(0),T,W*z.x-g,top);put(q(P[1]),X(z.x)+g,T,W*(1-z.x)-g,top);
  const c=[0,z.a,z.b,z.c,1];for(let i=0;i<4;i++){const l=X(c[i])+(i?g:0),r=X(c[i+1])-(i<3?g:0);put(q(P[i+2]),l,bt,r-l,bh)}
