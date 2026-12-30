@@ -44,7 +44,7 @@ jobs:
       - name: Crea l'app
         run: |
           cat > app.js <<'EOF'
-          const { app, BrowserWindow, Menu, session, desktopCapturer } = require('electron')
+          const { app, BrowserWindow, Menu, session, desktopCapturer, dialog, shell } = require('electron')
           const { spawn, execFile } = require('child_process')
           const path = require('path')
           const URL = 'http://localhost:8000'
@@ -96,6 +96,49 @@ jobs:
               set(on ? x : null, on ? 'Serato collegato' : 'In attesa di un brano. Colonne: ' + serato.cols)
             } catch (e) { set(null, 'Errore Serato: ' + e.message) }
           }
+          // la barra dei menu e descritta dalla pagina: si ricostruisce solo quando cambia
+          let last = ''
+          const menus = async () => {
+            if (!win || win.isDestroyed()) return
+            const json = await win.webContents.executeJavaScript('window.MB_MENUS?window.MB_MENUS().then(JSON.stringify):""').catch(() => '')
+            if (!json || json === last) return
+            last = json
+            const build = m => {
+              const o = { ...m }
+              if (o.label) o.label = o.label.replace(/&/g, '&&')
+              if (o.submenu) o.submenu = o.submenu.map(build)
+              if (o.id !== undefined) {
+                const n = o.id
+                o.click = () => win.webContents.executeJavaScript('window.MB_DO(' + Number(n) + ')', true).catch(() => {}).then(() => { last = ''; setTimeout(menus, 300) })
+                delete o.id
+              }
+              return o
+            }
+            const list = JSON.parse(json).map(build)
+            Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'darwin' ? [{ role: 'appMenu' }, ...list] : list))
+          }
+          // livello "Programma": avvia il file scelto e cattura la sua finestra
+          const run = async () => {
+            const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Programmi', extensions: ['exe', 'lnk', 'bat', 'app'] }, { name: 'Tutti i file', extensions: ['*'] }] })
+            if (r.canceled) return
+            const file = r.filePaths[0]
+            const name = path.basename(file).replace(/\.\w+$/, '').toLowerCase()
+            const windows = async () => (await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } })).filter(w => w.name !== 'MB Visuals')
+            const before = new Set((await windows()).map(w => w.id))
+            const error = await shell.openPath(file)
+            if (error) return dialog.showErrorBox('Programma non avviato', error)
+            let found, last, same = 0
+            for (let i = 0; i < 40 && !found; i++) {
+              await new Promise(ok => setTimeout(ok, 1000))
+              const all = await windows()
+              const w = all.find(x => x.name.toLowerCase().includes(name)) || all.find(x => !before.has(x.id))
+              same = w && w.id === last ? same + 1 : 0
+              last = w && w.id
+              if (same >= 3) found = w // ferma da qualche secondo: non e la schermata di avvio
+            }
+            win.focus()
+            win.webContents.executeJavaScript('window.MB_GRAB(' + JSON.stringify(found ? found.id : '') + ',' + JSON.stringify(found ? found.name : '') + ')', true).catch(() => {})
+          }
           app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
           if (!app.requestSingleInstanceLock()) app.quit()
           else app.whenReady().then(() => {
@@ -113,20 +156,7 @@ jobs:
                 done(r)
               }).catch(() => { try { done({}) } catch (e) {} })
             })
-            const js = c => () => win && !win.isDestroyed() && win.webContents.executeJavaScript('window.MB_MENU&&window.MB_MENU(' + JSON.stringify(c) + ')', true).catch(() => {})
-            const item = (label, c, accelerator) => ({ label, accelerator, click: js(c) })
-            const sep = { type: 'separator' }
-            Menu.setApplicationMenu(Menu.buildFromTemplate([
-              ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
-              { label: 'File', submenu: [item('Nuovo workspace…', 'new', 'CmdOrCtrl+N'), item('Apri workspace…', 'ws', 'CmdOrCtrl+O'), item('Duplica workspace', 'dup'), sep,
-                item('Importa…', 'import'), item('Esporta questo workspace…', 'export', 'CmdOrCtrl+S'), item('Esporta tutti…', 'exportAll'), sep, { role: 'quit', label: 'Esci' }] },
-              { role: 'editMenu', label: 'Modifica' },
-              { label: 'Uscita video', submenu: [item('Impostazioni uscita…', 'Uscita video'), { role: 'togglefullscreen', label: 'Schermo intero' }] },
-              { label: 'Audio', submenu: [item('Usa audio del PC', 'pc'), item('Usa microfono', 'mic'), sep, item('Impostazioni audio…', 'Audio')] },
-              { label: 'Dispositivi', submenu: [item('Collega telefono (QR)…', 'phone'), item('Schermo wireless…', 'wscreen'), item('Webcam da telefono o altro PC…', 'cam')] },
-              { label: 'Controlli', submenu: [item('Apri controlli…', 'Controlli')] },
-              { role: 'windowMenu', label: 'Finestra' }
-            ]))
+            Menu.setApplicationMenu(null)
             win = new BrowserWindow({ width: 1400, height: 850, minWidth: 1000, minHeight: 650, title: 'MB Visuals', backgroundColor: '#000000', webPreferences: { backgroundThrottling: false } })
             win.webContents.on('did-fail-load', () => setTimeout(() => win.loadURL(URL), 300))
             win.loadURL(URL)
@@ -145,6 +175,12 @@ jobs:
               setInterval(() => execFile('playerctl', ['-a', 'metadata', '--format', '{{status}}\t{{artist}}\t{{title}}'], (e, out) => send((out || '').split('\n').find(l => l.startsWith('Playing')) || '')), 2000)
             }
             setInterval(serato, 2000)
+            if (process.platform === 'darwin') setInterval(menus, 1500)
+            win.webContents.setWindowOpenHandler(({ url }) => {
+              if (url !== 'mbrun://pick') return { action: 'allow' }
+              run().catch(e => dialog.showErrorBox('Errore', e.message))
+              return { action: 'deny' }
+            })
             win.webContents.on('did-create-window', (child, d) => {
                 child.removeMenu()
               if (d.frameName === 'vj-out-fs') setTimeout(() => !child.isDestroyed() && child.setFullScreen(true), 500)
@@ -215,7 +251,7 @@ jobs:
             npm install -D @capacitor/assets@3
             npx capacitor-assets generate --android --iconBackgroundColor '#000000' --iconBackgroundColorDark '#000000' --splashBackgroundColor '#000000' --splashBackgroundColorDark '#000000'
           fi
-          perl -pi -e 's|</manifest>|<uses-permission android:name="android.permission.CAMERA"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/></manifest>|' android/app/src/main/AndroidManifest.xml
+          perl -pi -e 's|</manifest>|<uses-permission android:name="android.permission.VIBRATE"/><uses-permission android:name="android.permission.CAMERA"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/></manifest>|' android/app/src/main/AndroidManifest.xml
           cd android
           ./gradlew assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk ../../MB-Visuals.apk
