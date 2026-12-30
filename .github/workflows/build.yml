@@ -140,6 +140,7 @@ jobs:
             win.webContents.executeJavaScript('window.MB_GRAB(' + JSON.stringify(found ? found.id : '') + ',' + JSON.stringify(found ? found.name : '') + ')', true).catch(() => {})
           }
           app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
+          if (process.platform === 'win32') app.setAppUserModelId('it.mbvisuals.app')
           if (!app.requestSingleInstanceLock()) app.quit()
           else app.whenReady().then(() => {
             const dir = app.isPackaged ? process.resourcesPath : __dirname
