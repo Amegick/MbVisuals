@@ -1424,8 +1424,10 @@ function wcam(l,t){camTo=l||null;camInto=t||null;const base=location.protocol=='
    camPeer.on('call',k=>{k.answer();let done;k.on('stream',x=>{if(done)return;done=1;const v=el('video',{muted:true,playsInline:true,srcObject:x});v.play();camPut(v);say('Webcam collegata')})});camPeer.on('error',()=>say('Errore di collegamento'))}
   const u=base+'#cam='+camId,tels=[...TELS].filter(c=>c.open);
   if(tels.length)tb('Usa il telefono collegato',()=>{tels.at(-1).send({cam:camId});close()},B,true);
-  const q=el('div',{className:'qr'},B),draw=()=>new QRCode(q,{text:u,width:220,height:220});window.QRCode?draw():el('script',{src:'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',onload:draw},document.head);
-  tb('Copia il link',()=>navigator.clipboard.writeText(u).then(()=>say('Link copiato')),B)};
+  const row=el('div',{},B),q=el('div',{className:'qr'},B),note=el('p',{},B),local=window.MB_URL&&window.MB_URL+'#cam='+camId;let cur=u;
+  const show=(link,text)=>{cur=link;note.textContent=text;const draw=()=>{q.textContent='';new QRCode(q,{text:cur,width:220,height:220})};window.QRCode?draw():el('script',{src:'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',onload:draw},document.head)};
+  if(local){tb('Telefono',()=>show(u,''),row);tb('Computer (locale)',()=>show(local,'Sull’altro computer, in Chrome, apri chrome://flags/#unsafely-treat-insecure-origin-as-secure, aggiungi '+new URL(local).origin+', attiva e riavvia Chrome. Poi apri il link.'),row)}
+  show(u,'');tb('Copia il link',()=>navigator.clipboard.writeText(cur).then(()=>say('Link copiato')),B)};
  window.Peer?go():el('script',{src:PJ,onload:go,onerror:()=>say('Serve internet.')},document.head)}
 function flowUI(d,k,stream,cam){const q={h:0,f:0,b:0,eco:0},box=el('div',{},d),tr=stream.getVideoTracks()[0];box.style.cssText='display:flex;flex-direction:column;gap:8px;color:#fff';
  box.onpointerdown=e=>e.stopPropagation();
