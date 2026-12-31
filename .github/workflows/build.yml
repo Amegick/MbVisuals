@@ -29,7 +29,7 @@ jobs:
         env:
           SITO: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: |
-          perl -pi -e 's|<head>|<head><script>window.MB_SITE="$ENV{SITO}"</script>| if !$n++' index.html
+          perl -0777 -pi -e 's|<head>|<head><script>window.MB_SITE="$ENV{SITO}"</script>|' index.html
           perl -pi -e 's/^func openBrowser\(url string\) \{/$&\n\tif os.Getenv("MB_APP") != "" {\n\t\treturn\n\t}\n/' main.go
           go version
           if [ "$RUNNER_OS" = "macOS" ]; then
@@ -241,7 +241,7 @@ jobs:
           mkdir -p apk/www
           cp index.html apk/www/
           cp *.js *.json *.png apk/www/ 2>/dev/null || true
-          perl -pi -e 's|<head>|<head><script>window.MB_URL="$ENV{SITO}"</script>| if !$n++' apk/www/index.html
+          perl -0777 -pi -e 's|<head>|<head><script>window.MB_URL="$ENV{SITO}"</script>|' apk/www/index.html
           cd apk
           npm init -y
           npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
